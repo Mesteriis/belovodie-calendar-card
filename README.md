@@ -21,6 +21,15 @@ entities:
 
 Use `height: 100%` inside a dashboard container with a defined height. Optional `start_hour: 7`, `end_hour: 23`, `time_zone` (defaults to HA), and `language` (defaults to HA). Month weeks start on Monday. Colors must be six-digit hex. YAML configuration is supported; a custom visual editor is not included.
 
+Set `hide_empty_hours: true` to show only occupied 15-minute rows in day and week
+views. Leading, trailing and intermediate unoccupied intervals disappear. A week row
+survives if any displayed day contains a timed event during that hour. Filtering
+sources recomputes the rows. All-day events remain separate; an empty day shows
+an explicit empty state. Event times, durations, overlap lanes and details remain
+intact. Rows stretch evenly to the available height, with a 24px minimum before
+scrolling for dense schedules. Repeated DST hours are kept as separate real intervals. Month view is
+unchanged. Default `false` retains the continuous FullCalendar time grid.
+
 View changes preserve the selected date and source filters for the lifetime of the card. Date arrows move one day/week/month according to the active view. Month/week dates select the sidebar day. Events open a keyboard-accessible details dialog. All-day events use exclusive end dates; multi-day and overnight events appear on every overlapping day. Descriptions are rendered as text, never HTML. The card does not create or edit events. Refresh occurs every five minutes, when a calendar entity changes, and when the page becomes visible. Failed sources are named and can be retried; partial failures are never shown as an entirely successful empty calendar.
 
 The card fills its configured height; calendar and agenda can scroll internally. At narrow widths the agenda collapses, leaving the calendar and view switch accessible. CSS variables `--bc-calendar-surface`, `--bc-calendar-text`, and `--bc-calendar-border` override the default dark teal appearance.

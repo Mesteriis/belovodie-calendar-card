@@ -1,6 +1,7 @@
 import { LitElement,html,css,unsafeCSS,nothing } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import { agendaDelay,unfinishedEvents } from './agenda-motion.js';
+import { occupiedTimeLayout } from './occupied-time.js';
 import { Calendar } from '@fullcalendar/core';
 import dayGrid from '@fullcalendar/daygrid';
 import timeGrid from '@fullcalendar/timegrid';
@@ -164,6 +165,37 @@ class BelovodieCalendarCard extends LitElement {
     const last=status?.lastSuccessfulSync?DateTime.fromISO(status.lastSuccessfulSync,{zone:this._zone()}):null;
     return html`<small class="source-status" role="status">${warnings.map(code=>labels[code]).join(' · ')}${last?.isValid?html` · <time datetime=${status.lastSuccessfulSync} title="Последнее успешное локальное чтение">${last.toFormat('dd.LL HH:mm')}</time>`:nothing}</small>`;
   }
+  _compactGrid() {
+    const zone=this._zone(),day=DateTime.fromISO(this._selected,{zone});
+    const first=this._view==='week'?day.startOf('week'):day;
+    const days=Array.from({length:this._view==='week'?7:1},(_,i)=>first.plus({days:i}).toISODate());
+    const visible=this._events.filter(event=>!this._hidden.has(event.extendedProps.source));
+    const layout=occupiedTimeLayout(visible,days,zone,this._config.start_hour,this._config.end_hour,15);
+    const allDayHeight=Math.max(...layout.columns.map(column=>column.allDay.length))*42;
+    const format=ms=>DateTime.fromMillis(ms,{zone}).toFormat('HH:mm');
+    const eventButton=(event,box)=>html`<button class="compact-event ${box?.height<2?'short':''}"
+      style=${`--event-color:${event.extendedProps.color};${box?`top:${100*box.top/layout.rows.length}%;height:${100*box.height/layout.rows.length}%;left:${100*box.lane/box.lanes}%;width:${100/box.lanes}%`:''}`}
+      aria-label=${`${event.title} · ${this._time(event)}${event.allDay?'':`–${format(event.endMs)}`} · ${this._name(event.extendedProps.source)}`}
+      title=${`${event.title} · ${this._time(event)}${event.allDay?'':`–${format(event.endMs)}`}`}
+      @click=${()=>this._openEvent(event.id)}>${box?.height<2?nothing:html`<small>${this._time(event)}${event.allDay?'':`–${format(event.endMs)}`}</small>`}<strong>${event.title}</strong></button>`;
+    const warning=this._failed.some(entity=>!this._hidden.has(entity)) || this._sources.some(source=>!this._hidden.has(source.entity) && calendarWarnings(this._statuses[source.entity],dayRange(this._selected,zone),zone).length);
+    return html`<div class="compact-scroll" aria-label="Сетка занятых часов" aria-busy=${String(this._loading)}>
+      <div class="compact-columns ${layout.rows.length?'has-time':'no-time'}" style=${`--days:${days.length};--rows:${layout.rows.length};--all-day-height:${allDayHeight}px`}>
+        <div class="compact-axis"><div class="compact-day-heading"></div>
+          ${layout.columns.some(column=>column.allDay.length)?html`<div class="compact-all-day-label">Весь день</div>`:nothing}
+          <div class="compact-hours">${layout.rows.map(row=>html`<div class="compact-hour">${row.label}</div>`)}</div>
+        </div>
+        ${layout.columns.map(column=>html`<section class="compact-day"><button class="compact-day-heading" aria-pressed=${String(column.key===this._selected)} @click=${()=>{this._selected=column.key;this._load();}}>${DateTime.fromISO(column.key,{zone}).setLocale(this._locale()).toFormat(this._view==='day'?'cccc':'ccc, d')}</button>
+          ${layout.columns.some(item=>item.allDay.length)?html`<div class="compact-all-day">${column.allDay.map(event=>eventButton(event))}</div>`:nothing}
+          <div class="compact-day-body">
+            ${layout.rows.map(row=>html`<div class="compact-hour-line" aria-hidden="true"></div>`)}
+            ${column.boxes.map(box=>eventButton(box.event,box))}
+          </div>
+        </section>`)}
+      </div>
+      ${!layout.rows.length?html`<p class="empty">${this._loading?'Загружаю события…':warning?'Нет доступных событий в сохранённых данных':layout.columns.some(column=>column.allDay.length)?'Нет событий с указанным временем':'Нет событий'}</p>`:nothing}
+    </div>`;
+  }
   _dialog() {
     const event=this._detail;if(!event)return nothing;
     return html`<dialog @cancel=${()=>{this._detail=null;}} @click=${e=>{if(e.target===e.currentTarget)this._closeDetail();}}>
@@ -177,6 +209,7 @@ class BelovodieCalendarCard extends LitElement {
   render() {
     if (!this._config)return nothing;
     const tomorrow=shiftDay(this._selected,1,this._zone());
+    const compact=this._config.hide_empty_hours && this._view!=='month';
     return html`<ha-card><div class="workspace">
       <main><header class="calendar-header"><h2>${this._dateTitle()}</h2><nav aria-label="Дата календаря">
         <button aria-label="Предыдущий период" @click=${()=>this._navigate(-1)}><ha-icon icon="mdi:chevron-left"></ha-icon></button>
@@ -186,9 +219,11 @@ class BelovodieCalendarCard extends LitElement {
         ${this._failed.length?html`<div class="error" role="status">Не удалось загрузить: ${this._failed.map(entity=>this._name(entity)).join(', ')} <button @click=${this._load}>Повторить</button></div>`:nothing}
         ${this._inventoryFailed?html`<div class="error" role="status">Не удалось обновить список календарей <button @click=${this._load}>Повторить</button></div>`:nothing}
         ${!this._sources.length && !this._loading?html`<p class="empty">Нет подключённых календарей</p>`:nothing}
-        <div id="calendar" aria-label="Сетка календаря" aria-busy=${String(this._loading)}></div>
+        <div class="view-switch" role="group" aria-label="Вид календаря">${Object.keys(VIEWS).map(view=>html`<button aria-pressed=${String(view===this._view)} @click=${()=>this._setView(view)}>${{day:'День',week:'Неделя',month:'Месяц'}[view]}</button>`)}</div>
+        <div id="calendar" ?hidden=${compact} aria-label="Сетка календаря" aria-busy=${String(this._loading)}></div>
+        ${compact?this._compactGrid():nothing}
       </main>
-      <aside><div class="view-switch" role="group" aria-label="Вид календаря">${Object.keys(VIEWS).map(view=>html`<button aria-pressed=${String(view===this._view)} @click=${()=>this._setView(view)}>${{day:'День',week:'Неделя',month:'Месяц'}[view]}</button>`)}</div>
+      <aside>
         <div class="agenda-scroll">${this._agenda(this._selected,this._selected===dayKey(new Date(),this._zone())?'Сегодня':DateTime.fromISO(this._selected,{zone:this._zone()}).setLocale(this._locale()).toFormat('d MMMM'))}
         ${this._agenda(tomorrow,`Следующий день · ${DateTime.fromISO(tomorrow,{zone:this._zone()}).setLocale(this._locale()).toFormat('d MMMM')}`)}</div>
       </aside></div>${this._dialog()}</ha-card>`;
